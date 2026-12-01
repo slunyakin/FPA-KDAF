@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from kdaf._version import __version__
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 VALIDATION_STATUSES = frozenset({"pending", "approved", "rejected", "needs_changes"})
 TERMINAL_VALIDATION_STATUSES = frozenset({"approved", "rejected"})
 
@@ -1479,6 +1479,78 @@ class MetadataRepository:
             ).fetchall()
         return [ProvenanceLink(**dict(row)) for row in rows]
 
+    def bind_question_extraction(
+        self, question_id: str, batch_id: str, validation_id: str
+    ) -> dict[str, str]:
+        question = self.get_competency_question(question_id)
+        batch = self.get_extraction(batch_id)
+        validation = self.get_validation(validation_id)
+        if (
+            batch.status != "completed"
+            or validation.subject_type != "extraction"
+            or validation.subject_id != batch.id
+            or validation.status != "approved"
+        ):
+            raise MetadataError(
+                "A completed extraction needs its own approval", "ineligible_evidence"
+            )
+        binding = {
+            "project_id": question.project_id,
+            "question_id": question.id,
+            "source_id": batch.source_id,
+            "batch_id": batch.id,
+            "validation_id": validation.id,
+        }
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            owner = connection.execute(
+                "SELECT project_id FROM kdaf_question_extractions WHERE source_id = ? LIMIT 1",
+                (batch.source_id,),
+            ).fetchone()
+            if owner is not None and owner["project_id"] != question.project_id:
+                raise MetadataError("Source belongs to another project", "invalid_scope")
+            connection.execute(
+                """
+                INSERT INTO kdaf_question_extractions
+                    (project_id, question_id, source_id, batch_id, validation_id)
+                VALUES (:project_id, :question_id, :source_id, :batch_id, :validation_id)
+                ON CONFLICT(question_id, batch_id) DO NOTHING
+                """,
+                binding,
+            )
+            stored = connection.execute(
+                "SELECT * FROM kdaf_question_extractions WHERE question_id = ? AND batch_id = ?",
+                (question.id, batch.id),
+            ).fetchone()
+            if stored["validation_id"] != validation.id:
+                raise MetadataError("Extraction already has a scoped approval", "invalid_scope")
+        return binding
+
+    def list_question_extraction_evidence(
+        self, project_id: str, question_id: str
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT link.*, scoped.validation_id
+                FROM kdaf_question_extractions AS scoped
+                JOIN kdaf_extraction_batches AS batch
+                  ON batch.id = scoped.batch_id AND batch.source_id = scoped.source_id
+                JOIN kdaf_validation_queue AS review
+                  ON review.id = scoped.validation_id AND review.subject_id = batch.id
+                JOIN kdaf_provenance_links AS link
+                  ON link.batch_id = batch.id AND link.source_id = batch.source_id
+                WHERE scoped.project_id = ? AND scoped.question_id = ?
+                  AND batch.status = 'completed' AND review.subject_type = 'extraction'
+                  AND review.status = 'approved'
+                ORDER BY link.created_at, link.id
+                """,
+                (project_id, question_id),
+            ).fetchall()
+        links = [dict(row) for row in rows]
+        review_ids = dict.fromkeys(link.pop("validation_id") for link in links)
+        return links, [self.get_validation(review_id).to_dict() for review_id in review_ids]
+
     def enqueue_validation(
         self,
         subject_type: str,
@@ -1974,6 +2046,16 @@ def _schema_sql() -> str:
         action TEXT NOT NULL, from_status TEXT, to_status TEXT NOT NULL, reviewer TEXT NOT NULL,
         comment TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS kdaf_question_extractions (
+        project_id TEXT NOT NULL REFERENCES kdaf_projects(id),
+        question_id TEXT NOT NULL REFERENCES kdaf_competency_questions(id),
+        source_id TEXT NOT NULL REFERENCES kdaf_source_registry(id),
+        batch_id TEXT NOT NULL REFERENCES kdaf_extraction_batches(id),
+        validation_id TEXT NOT NULL REFERENCES kdaf_validation_queue(id),
+        PRIMARY KEY (question_id, batch_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_kdaf_question_extractions_source
+        ON kdaf_question_extractions(source_id);
     CREATE TABLE IF NOT EXISTS kdaf_eval_results (
         id TEXT PRIMARY KEY, run_id TEXT REFERENCES kdaf_runs(id), metric_name TEXT NOT NULL,
         metric_value TEXT NOT NULL, case_id TEXT NOT NULL DEFAULT 'legacy',

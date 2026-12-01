@@ -387,6 +387,10 @@ def build_parser() -> argparse.ArgumentParser:
     carp_retrieve = carp_subparsers.add_parser("retrieve")
     carp_retrieve.add_argument("question_id")
     carp_retrieve.add_argument("--offline-graph", action="store_true")
+    carp_bind_extraction = carp_subparsers.add_parser("bind-extraction")
+    carp_bind_extraction.add_argument("question_id")
+    carp_bind_extraction.add_argument("batch_id")
+    carp_bind_extraction.add_argument("validation_id")
 
     evidence = subparsers.add_parser("evidence", help="Build auditable evidence packets")
     evidence_subparsers = evidence.add_subparsers(dest="evidence_command", required=True)
@@ -511,6 +515,10 @@ def _dispatch(args: argparse.Namespace) -> Any:
             dwh_store_path=args.dwh_store,
         )
     if args.command == "carp":
+        if args.carp_command == "bind-extraction":
+            return core.bind_question_extraction(
+                args.question_id, args.batch_id, args.validation_id
+            )
         return core.retrieve_carp_context(args.question_id, offline_graph=args.offline_graph)
     if args.command == "evidence":
         return core.build_evidence_packet(
