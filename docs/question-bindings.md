@@ -113,6 +113,28 @@ No rows returns `missing_data`; KDAF does not substitute starter or sample facts
 Rows that do not match the registered result schema return
 `invalid_result_schema`.
 
+### Describe quantitative evidence
+
+An operation may include `x-kdaf-evidence` in its result schema:
+
+```json
+{
+  "grain": ["period_id"],
+  "period": {"column": "period_id", "granularity": "month"},
+  "measures": {"actual_revenue": {"unit": "USD", "scale": 1000000}},
+  "source": {"id": "warehouse:revenue_actuals", "version": "snapshot-1"}
+}
+```
+
+Grain columns must be required result fields. The period column must be a string
+in the grain, and each measure must be a required numeric field. The scale is a
+positive integer multiplier. KDAF preserves raw results and rejects duplicate
+grain keys and blank period labels. The contract appears under
+`provenance.data_operation.evidence_contract`. Each fact references the executed
+query and its registered operation version. The operator is responsible for
+pinning the SQL to the declared source revision and enforcing the declared
+period convention. Existing operations without this annotation remain executable.
+
 ## Generate an answer with a configured provider
 
 The existing answer-provider interface accepts the generated evidence packet.
