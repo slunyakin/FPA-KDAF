@@ -120,7 +120,7 @@ def _register_quantitative(service, project, question, **overrides):
             "WHERE account_id = :account_id ORDER BY period_id"
         ),
         parameter_schema=PARAMETER_SCHEMA,
-        result_schema=RESULT_SCHEMA,
+        result_schema=overrides.pop("result_schema", RESULT_SCHEMA),
         evidence_eligible=overrides.pop("evidence_eligible", True),
         max_rows=overrides.pop("max_rows", 24),
     )
@@ -136,6 +136,44 @@ def _register_quantitative(service, project, question, **overrides):
         **overrides,
     )
     return operation, binding
+
+
+def test_quantitative_evidence_carries_versioned_contract_and_checks_grain(tmp_path) -> None:
+    service, _, project, question, run, _ = _service(tmp_path)
+    contract = {
+        "grain": ["period_id"],
+        "period": {"column": "period_id", "granularity": "month"},
+        "measures": {"actual_revenue": {"unit": "USD", "scale": 1000000}},
+        "source": {"id": "warehouse:revenue_actuals", "version": "snapshot-1"},
+    }
+    _, binding = _register_quantitative(
+        service, project, question,
+        result_schema={**RESULT_SCHEMA, "x-kdaf-evidence": contract},
+    )
+    service.activate_binding(binding["id"], expected_database="kdaf")
+    row = {"period_id": "2026-10", "actual_revenue": 0.125}
+
+    def execute(rows):
+        return service.execute_binding(
+            project.id, "renewal-revenue", run.id,
+            expected_database="kdaf",
+            data_service=RecordingDataService(rows),
+            parameters={"account_id": "revenue"},
+        )
+
+    packet = execute([row])
+    assert packet["provenance"]["data_operation"]["evidence_contract"] == contract
+    with pytest.raises(QuestionExecutionError) as duplicate:
+        execute([row, row])
+    assert duplicate.value.code == "invalid_result_schema"
+    with pytest.raises(QuestionExecutionError) as invalid:
+        _register_quantitative(
+            service, project, question,
+            result_schema={
+                **RESULT_SCHEMA, "x-kdaf-evidence": {**contract, "grain": ["unknown"]}
+            },
+        )
+    assert invalid.value.code == "invalid_operation_schema"
 
 
 def test_semantic_only_binding_executes_custom_question_without_dwh(tmp_path) -> None:

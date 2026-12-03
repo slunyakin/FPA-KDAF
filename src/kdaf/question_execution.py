@@ -402,7 +402,8 @@ class QuestionBindingService:
 def _normalize_object_schema(value: Any, *, field: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise QuestionExecutionError(f"{field} must be an object", "invalid_operation_schema")
-    unknown = set(value) - _SCHEMA_KEYS
+    allowed = _SCHEMA_KEYS | {"x-kdaf-evidence"} if field == "result_schema" else _SCHEMA_KEYS
+    unknown = set(value) - allowed
     if unknown:
         raise QuestionExecutionError(
             f"{field} contains unsupported field: {sorted(unknown)[0]}",
@@ -483,12 +484,70 @@ def _normalize_object_schema(value: Any, *, field: str) -> dict[str, Any]:
                 "invalid_operation_schema",
             )
         normalized_properties[name] = dict(schema)
-    return {
+    normalized = {
         "type": "object",
         "properties": normalized_properties,
         "required": list(required),
         "additionalProperties": False,
         **({"description": value["description"]} if "description" in value else {}),
+    }
+    if "x-kdaf-evidence" in value:
+        normalized["x-kdaf-evidence"] = _normalize_evidence_contract(
+            value["x-kdaf-evidence"], normalized_properties, set(required)
+        )
+    return normalized
+
+
+def _normalize_evidence_contract(
+    contract: Any, properties: dict[str, dict[str, Any]], required: set[str]
+) -> dict[str, Any]:
+    def fail(field: str) -> None:
+        raise QuestionExecutionError(f"Invalid x-kdaf-evidence {field}", "invalid_operation_schema")
+
+    def text_fields(value: Any, keys: set[str]) -> bool:
+        return isinstance(value, dict) and set(value) == keys and all(
+            isinstance(item, str) and item.strip() for item in value.values()
+        )
+
+    if not isinstance(contract, dict) or set(contract) != {"grain", "period", "measures", "source"}:
+        fail("contract")
+    grain = contract["grain"]
+    if (
+        not isinstance(grain, list)
+        or not grain
+        or any(not isinstance(name, str) or name not in required for name in grain)
+        or len(set(grain)) != len(grain)
+    ):
+        fail("grain")
+    period = contract["period"]
+    if not text_fields(period, {"column", "granularity"}) or period["column"] not in grain:
+        fail("period")
+    if properties[period["column"]]["type"] != "string":
+        fail("period column")
+    source = contract["source"]
+    if not text_fields(source, {"id", "version"}):
+        fail("source")
+    measures = contract["measures"]
+    if not isinstance(measures, dict) or not measures:
+        fail("measures")
+    for name, measure in measures.items():
+        if (
+            name not in required
+            or name in grain
+            or properties[name]["type"] not in {"integer", "number"}
+            or not isinstance(measure, dict)
+            or set(measure) != {"unit", "scale"}
+            or not isinstance(measure["unit"], str)
+            or not measure["unit"].strip()
+            or type(measure["scale"]) is not int
+            or measure["scale"] <= 0
+        ):
+            fail("measure")
+    return {
+        "grain": list(grain),
+        "period": dict(period),
+        "measures": {name: dict(measure) for name, measure in measures.items()},
+        "source": dict(source),
     }
 
 
@@ -521,6 +580,8 @@ def _validate_object(
 
 
 def _validate_result_rows(rows: list[dict[str, Any]], schema: dict[str, Any]) -> None:
+    contract = schema.get("x-kdaf-evidence")
+    seen = set()
     for index, row in enumerate(rows):
         if not isinstance(row, dict):
             raise QuestionExecutionError(
@@ -539,6 +600,14 @@ def _validate_result_rows(rows: list[dict[str, Any]], schema: dict[str, Any]) ->
                 f"Result row does not match the registered schema: {index}",
                 "invalid_result_schema",
             ) from exc
+        if contract:
+            key = tuple(row[name] for name in contract["grain"])
+            if key in seen or not row[contract["period"]["column"]].strip():
+                raise QuestionExecutionError(
+                    f"Result row violates the declared grain or period: {index}",
+                    "invalid_result_schema",
+                )
+            seen.add(key)
 
 
 def _validate_scalar(name: str, value: Any, schema: dict[str, Any], code: str) -> None:
@@ -613,6 +682,9 @@ def _build_execution_packet(
             "statement_fingerprint": dwh_result.statement_fingerprint,
             "parameters": dwh_result.parameters,
         }
+        contract = operation.result_schema.get("x-kdaf-evidence")
+        if contract is not None:
+            operation_provenance["evidence_contract"] = contract
     return {
         "schema_version": EXECUTION_EVIDENCE_SCHEMA_VERSION,
         "id": f"evidence-packet:{uuid4()}",
