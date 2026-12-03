@@ -776,6 +776,15 @@ class KdafCore:
         except MetadataError as exc:
             raise _core_metadata_error(exc) from exc
 
+    def bind_question_extraction(
+        self, question_id: str, batch_id: str, validation_id: str
+    ) -> dict[str, str]:
+        """Select one approved extraction batch as provenance for a competency question."""
+        try:
+            return self.metadata.bind_question_extraction(question_id, batch_id, validation_id)
+        except MetadataError as exc:
+            raise _core_metadata_error(exc) from exc
+
     def retrieve_carp_context(
         self,
         question_id: str,

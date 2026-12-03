@@ -30,6 +30,25 @@ from its canonical starter-question mapping when no MVG is present. Output alway
 Unknown question or concept IDs return a stable `not_found` error. Neo4j connection failures return
 `graph_unavailable` without returning credentials, connection strings, paths, or stack traces.
 
+### Scope extraction provenance
+
+After approving a completed extraction batch, explicitly associate it with a competency question.
+Use the same metadata store for the approval, binding, and retrieval.
+
+```bash
+kdaf carp bind-extraction QUESTION_ID BATCH_ID VALIDATION_ID
+```
+
+The equivalent tool is `carp.bind_extraction`, with `question_id`, `batch_id`, and
+`validation_id`. The first binding assigns the source to the question's project.
+Each question needs its own binding to the exact batch and approval. An unbound batch is
+excluded from CARP and starter evidence packets, including batches registered before this schema
+change. Existing extraction and audit records remain available through the operator APIs.
+
+These references document the selected extraction context. They do not establish row-level
+lineage for starter or registered warehouse queries. Source sharing, revocation, and trust
+validation for externally supplied packets are follow-up work under issue #56.
+
 ## Read-only DWH contract
 
 `dwh query` and `dwh.query` accept a named query and a JSON object of parameters. Query definitions

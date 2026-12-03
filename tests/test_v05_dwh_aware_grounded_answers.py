@@ -145,6 +145,17 @@ def test_carp_retrieval_returns_semantics_relationships_provenance_and_validatio
     extraction = core.extract_source(source["id"])
     validation = core.enqueue_validation("extraction", extraction["id"])
     core.approve_validation(validation["id"], "controller", "Reconciled")
+    assert handle_message(
+        {
+            "tool": "carp.bind_extraction",
+            "arguments": {
+                "question_id": question["id"],
+                "batch_id": extraction["id"],
+                "validation_id": validation["id"],
+            },
+        },
+        core,
+    )["ok"]
 
     context = core.retrieve_carp_context(question["id"], offline_graph=True)
 
@@ -160,6 +171,39 @@ def test_carp_retrieval_returns_semantics_relationships_provenance_and_validatio
     assert any(link["source_id"] == source["id"] for link in context["source_links"])
     assert context["validation_states"][0]["status"] == "approved"
     assert context["provenance"]["question_id"] == question["id"]
+
+
+def test_extraction_provenance_requires_exact_question_scope(tmp_path) -> None:
+    core, _, _, _, project, question, _ = _workspace(tmp_path)
+    other = core.create_project("Independent project")
+    other_question = core.create_competency_question(other["id"], question["question_text"])
+    csv = tmp_path / "private.csv"
+    csv.write_text("account,amount\nRevenue,42\n", encoding="utf-8")
+    source = core.register_source("Private actuals", str(csv))
+    batch = core.extract_source(source["id"])
+    review = core.enqueue_validation("extraction", batch["id"])
+
+    for candidate in (question, other_question):
+        context = core.retrieve_carp_context(candidate["id"], offline_graph=True)
+        assert context["source_links"] == []
+        assert context["nodes"]
+
+    with pytest.raises(KdafError) as pending:
+        core.bind_question_extraction(question["id"], batch["id"], review["id"])
+    assert pending.value.code == "ineligible_evidence"
+    core.approve_validation(review["id"], "controller", "Reconciled")
+    core.bind_question_extraction(question["id"], batch["id"], review["id"])
+    with pytest.raises(KdafError) as cross_project:
+        core.bind_question_extraction(other_question["id"], batch["id"], review["id"])
+    assert cross_project.value.code == "invalid_scope"
+
+    unrelated = core.create_competency_question(project["id"], question["question_text"])
+    for excluded in (other_question, unrelated):
+        run = core.create_run(excluded["project_id"])
+        packet = core.build_evidence_packet(excluded["id"], run["id"], offline_graph=True)
+        assert packet["source_records"] == []
+        assert packet["validation_decisions"] == []
+        assert packet["graph_nodes"]
 
 
 def test_evidence_packet_references_every_required_audit_dimension(tmp_path) -> None:

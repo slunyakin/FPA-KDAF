@@ -76,6 +76,7 @@ TOOL_NAMES = (
     "validation.comment",
     "dwh.query",
     "carp.retrieve",
+    "carp.bind_extraction",
     "evidence.build",
     "answer.generate",
     "grounded_answer.demo",
@@ -433,6 +434,12 @@ def call_tool(tool_name: str, arguments: dict[str, Any] | None, core: KdafCore) 
             _required_arg(args, "query_id"),
             _optional_object_arg(args, "parameters"),
             dwh_store_path=_optional_string_arg(args, "dwh_store_path"),
+        )
+    if tool_name == "carp.bind_extraction":
+        return core.bind_question_extraction(
+            _required_arg(args, "question_id"),
+            _required_arg(args, "batch_id"),
+            _required_arg(args, "validation_id"),
         )
     if tool_name == "carp.retrieve":
         return core.retrieve_carp_context(

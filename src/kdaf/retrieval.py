@@ -452,7 +452,8 @@ class Neo4jGraphContextProvider:
                     dict(record)
                     for record in session.run(
                         """
-                        MATCH (concept:SemanticConcept) WHERE concept.id IN $concept_ids
+                        MATCH (concept:SemanticConcept)
+                        WHERE concept.id IN $concept_ids AND concept.project_id IS NULL
                         RETURN concept.id AS id, concept.name AS name,
                                coalesce(concept.description, '') AS description,
                                coalesce(concept.validation_state, 'unvalidated')
@@ -468,7 +469,8 @@ class Neo4jGraphContextProvider:
                     for record in session.run(
                         """
                         MATCH (source:SemanticConcept)-[relationship]->(target)
-                        WHERE source.id IN $concept_ids
+                        WHERE source.id IN $concept_ids AND source.project_id IS NULL
+                          AND target.project_id IS NULL AND relationship.project_id IS NULL
                         RETURN type(relationship) AS type, source.id AS from_id,
                                coalesce(target.id, target.table + ':' + target.value) AS to_id
                         ORDER BY from_id, type, to_id
@@ -481,7 +483,8 @@ class Neo4jGraphContextProvider:
                     for record in session.run(
                         """
                         MATCH (concept:SemanticConcept)-[:REFERENCES_DWH_DIMENSION]->(dimension)
-                        WHERE concept.id IN $concept_ids
+                        WHERE concept.id IN $concept_ids AND concept.project_id IS NULL
+                          AND dimension.project_id IS NULL
                         RETURN 'dwh-dimension:' + dimension.table + ':' + dimension.value AS id,
                                dimension.table AS table, dimension.key AS key,
                                dimension.value AS value
@@ -513,20 +516,13 @@ class CarpRetrievalService:
             question = self.metadata.get_competency_question(question_id)
         except MetadataError as exc:
             raise RetrievalError(str(exc), exc.code) from exc
-        concept_ids = _question_concept_ids(self.metadata, question.id, question.question_text)
+        concept_ids = _question_concept_ids(
+            self.metadata, question.project_id, question.id, question.question_text
+        )
         context = self.graph_provider.retrieve(concept_ids)
-        provenance_links: list[dict[str, Any]] = []
-        for batch in self.metadata.list_extractions():
-            for link in self.metadata.list_provenance_links(batch.id):
-                provenance_links.append(link.to_dict())
-        relevant_subject_ids = {link["source_id"] for link in provenance_links} | {
-            link["batch_id"] for link in provenance_links
-        }
-        validations = [
-            validation.to_dict()
-            for validation in self.metadata.list_validations()
-            if validation.subject_id in relevant_subject_ids
-        ]
+        provenance_links, validations = self.metadata.list_question_extraction_evidence(
+            question.project_id, question.id
+        )
         return {
             "schema_version": 1,
             "question_id": question.id,
@@ -607,9 +603,9 @@ def starter_question_for_text(question_text: str) -> StarterQuestion:
 
 
 def _question_concept_ids(
-    metadata: MetadataRepository, question_id: str, question_text: str
+    metadata: MetadataRepository, project_id: str, question_id: str, question_text: str
 ) -> list[str]:
-    for artifact in metadata.list_mvg_artifacts():
+    for artifact in metadata.list_mvg_artifacts(project_id):
         if question_id in artifact.question_ids:
             return artifact.concept_ids
     return starter_question_for_text(question_text).expected_graph_concepts
