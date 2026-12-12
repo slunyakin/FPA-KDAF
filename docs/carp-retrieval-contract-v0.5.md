@@ -82,10 +82,16 @@ metadata, not a duplicate copy of warehouse facts.
 ## Grounded answer contract
 
 The answer service accepts an evidence packet. Provider choices are the deterministic offline demo,
-Ollama's native API, and an OpenAI-compatible chat-completions endpoint. The prompt requires every
-factual claim to cite an evidence entry. Output is accepted as `grounded` only when it contains at
-least one citation and every citation resolves to an entry in the supplied packet. Otherwise KDAF
-returns `insufficiently_supported` and does not pass through the unsupported provider claim.
+Ollama's native API, and an OpenAI-compatible chat-completions endpoint. Build or execute the
+packet in the same metadata store so KDAF can verify its recorded digest. Rebuild older packets
+that predate digest recording.
+
+The `exact-financial-row-v1` policy accepts complete JSON financial rows with their evidence
+citations. The provider prompt specifies the format. Every emitted row must match the cited row.
+A single mismatch makes the answer `insufficiently_supported`. The result and audit log carry the
+policy and claim verdicts. Free-text claims, semantic inference, and calculations are outside
+this policy. A verified row confirms fidelity to the recorded packet. Source eligibility and
+semantic support require their own checks.
 
 For every attempt, the metadata audit log captures prompt, model, provider, parameters, final
 output, status, evidence packet ID, project ID, and run ID. API keys are neither returned nor logged.

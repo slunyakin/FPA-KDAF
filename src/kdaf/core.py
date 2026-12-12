@@ -841,6 +841,7 @@ class KdafCore:
                 dwh_query=dwh_result,
                 graph_context=graph_context,
             )
+            self.metadata.record_evidence_packet(packet)
             self.metadata.record_audit_event(
                 "evidence_packet.built",
                 "evidence_packet",

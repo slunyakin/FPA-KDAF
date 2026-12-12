@@ -295,6 +295,30 @@ def test_answer_service_refuses_unsupported_claim_and_uncited_provider_output(tm
     }
 
 
+def test_valid_citation_does_not_ground_false_claim_or_modified_packet(tmp_path) -> None:
+    core, _, dwh, _, _, question, run = _workspace(tmp_path)
+    packet = core.build_evidence_packet(
+        question["id"], run["id"], dwh_store_path=dwh, offline_graph=True
+    )
+
+    class FalseProvider:
+        name = "false-provider"
+
+        def generate(self, prompt, model, parameters):
+            entry = packet["entries"][0]
+            return f"Initiative Z caused all the growth. [evidence:{entry['id']}]"
+
+    result = GroundedAnswerService(core.metadata).generate(packet, FalseProvider(), model="test")
+    assert result["status"] == "insufficiently_supported"
+    assert result["citations"] == []
+
+    tampered = json.loads(json.dumps(packet))
+    tampered["entries"][0]["data"]["actual_amount"] = -1
+    result = core.generate_grounded_answer(tampered)
+    assert result["status"] == "insufficiently_supported"
+    assert result["verification"]["reason"] == "untrusted_packet"
+
+
 def test_grounded_demo_proves_complete_vertical_slice(tmp_path) -> None:
     core, _, dwh, _, _, question, run = _workspace(tmp_path)
 

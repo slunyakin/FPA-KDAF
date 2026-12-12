@@ -151,8 +151,9 @@ kdaf answer generate evidence.json \
 
 The answer record contains `provider`, `model`, `evidence_packet_id`, and an
 audit-event ID. The packet itself contains graph and data lineage. Provider output
-is accepted as grounded only when it cites valid packet entries; that citation
-check does not by itself prove the correctness of every claim.
+is eligible for grounded status when each emitted financial row matches its
+cited evidence entry and the packet matches the digest recorded by KDAF.
+See the [answer verification contract](carp-retrieval-contract-v0.5.md#grounded-answer-contract).
 
 ## Structured failures
 
