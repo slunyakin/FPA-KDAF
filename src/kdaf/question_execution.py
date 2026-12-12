@@ -283,6 +283,7 @@ class QuestionBindingService:
                 dwh_result=dwh_result,
                 operation=operation,
             )
+            self.metadata.record_evidence_packet(packet)
             self.metadata.record_audit_event(
                 "question_binding.executed",
                 "question_binding",

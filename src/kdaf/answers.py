@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -11,7 +10,12 @@ from typing import Any, Protocol
 
 from kdaf.metadata import MetadataError, MetadataRepository
 
-_CITATION = re.compile(r"\[evidence:([^\]]+)\]")
+_ROW_PREFIX = "Grounded DWH result: "
+_CLAIM_POLICY = "exact-financial-row-v1"
+
+
+def _render_row(entry: dict[str, Any]) -> str:
+    return json.dumps(entry["data"], sort_keys=True) + f" [evidence:{entry['id']}]"
 
 
 class AnswerError(ValueError):
@@ -44,11 +48,7 @@ class DeterministicGroundedProvider:
         ]
         if not financial_entries:
             return "Insufficient evidence: the packet contains no financial facts."
-        statements = []
-        for entry in financial_entries:
-            values = ", ".join(f"{key}={value}" for key, value in entry["data"].items())
-            statements.append(f"{values} [evidence:{entry['id']}]")
-        return "Grounded DWH result: " + "; ".join(statements)
+        return _ROW_PREFIX + "\n".join(map(_render_row, financial_entries))
 
 
 class OpenAICompatibleProvider:
@@ -150,32 +150,15 @@ class GroundedAnswerService:
         ):
             raise AnswerError("Requested claim must be a non-empty string", "invalid_input")
         prompt = _build_prompt(evidence_packet, requested_claim)
-        if requested_claim and not _claim_is_supported(requested_claim, evidence_packet):
-            output = "Insufficient evidence: the requested claim is not supported by this packet."
-            result = {
-                "status": "insufficiently_supported",
-                "answer": output,
-                "citations": [],
-            }
+        if not self.metadata.evidence_packet_matches(evidence_packet):
+            result = _unverified("untrusted_packet")
+        elif requested_claim:
+            result = _unverified("free_text_claim")
         else:
             output = provider.generate(prompt, model.strip(), cleaned_parameters)
             if not isinstance(output, str):
                 raise AnswerError("Provider returned an invalid response", "provider_error")
-            citations = _CITATION.findall(output)
-            valid_entry_ids = {
-                entry["id"] for entry in evidence_packet["entries"] if isinstance(entry, dict)
-            }
-            if not citations or any(citation not in valid_entry_ids for citation in citations):
-                result = {
-                    "status": "insufficiently_supported",
-                    "answer": (
-                        "Insufficient evidence: provider output did not contain valid "
-                        "evidence citations."
-                    ),
-                    "citations": [],
-                }
-            else:
-                result = {"status": "grounded", "answer": output, "citations": citations}
+            result = _verify_rows(output, evidence_packet)
         audit = self.metadata.record_audit_event(
             "answer.generated",
             "run",
@@ -190,6 +173,7 @@ class GroundedAnswerService:
                 "parameters": cleaned_parameters,
                 "output": result["answer"],
                 "status": result["status"],
+                "verification": result["verification"],
             },
         )
         return {
@@ -229,14 +213,45 @@ def _build_prompt(packet: dict[str, Any], requested_claim: str | None) -> str:
     claim = requested_claim or packet["question"]
     evidence = json.dumps(packet["entries"], sort_keys=True, separators=(",", ":"))
     return (
-        "Answer only from the evidence entries below. Cite every factual claim as "
-        "[evidence:<entry-id>]. If the evidence is insufficient, say so.\n"
+        "Return only relevant financial_fact rows. Prefix the output with "
+        f"{_ROW_PREFIX!r}. Each line must contain the complete data object as JSON "
+        "with keys sorted and standard spaces after separators, followed by a space "
+        "and [evidence:<entry-id>]. If the evidence is insufficient, say so.\n"
         f"Question: {claim}\nEvidence: {evidence}"
     )
 
 
-def _claim_is_supported(claim: str, packet: dict[str, Any]) -> bool:
-    ignored = {"what", "where", "which", "this", "that"}
-    words = {word for word in re.findall(r"[a-z]{4,}", claim.lower()) if word not in ignored}
-    corpus = (packet["question"] + " " + json.dumps(packet["entries"])).lower()
-    return bool(words) and sum(word in corpus for word in words) >= min(2, len(words))
+def _unverified(reason: str, claims: list[dict[str, str]] | None = None) -> dict[str, Any]:
+    return {
+        "status": "insufficiently_supported",
+        "answer": "Insufficient evidence: the answer could not be verified.",
+        "citations": [],
+        "verification": {"policy": _CLAIM_POLICY, "reason": reason, "claims": claims or []},
+    }
+
+
+def _verify_rows(output: str, packet: dict[str, Any]) -> dict[str, Any]:
+    if not output.startswith(_ROW_PREFIX):
+        return _unverified("unsupported_output_format")
+    eligible = {
+        _render_row(entry): entry["id"]
+        for entry in packet["entries"]
+        if entry["kind"] == "financial_fact" and isinstance(entry.get("data"), dict)
+    }
+    claims = []
+    citations = []
+    for line in output.removeprefix(_ROW_PREFIX).split("\n"):
+        entry_id = eligible.get(line)
+        if entry_id is None:
+            claims.append({"status": "unverified", "reason": "row_does_not_match_evidence"})
+        else:
+            claims.append({"status": "verified", "kind": "financial_fact", "entry_id": entry_id})
+            citations.append(entry_id)
+    if len(citations) != len(claims):
+        return _unverified("unverified_claims", claims)
+    return {
+        "status": "grounded",
+        "answer": output,
+        "citations": citations,
+        "verification": {"policy": _CLAIM_POLICY, "claims": claims},
+    }
