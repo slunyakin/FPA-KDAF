@@ -230,6 +230,78 @@ def test_direct_lookup_checks_cited_reporting_scope(
     assert result["verification"]["reason"] == "untrusted_packet"
 
 
+def test_calculation_distinguishes_scope_from_arithmetic(tmp_path) -> None:
+    service, metadata, project, question, run, _ = _service(tmp_path)
+    grain = ["period_id", "entity", "cohort"]
+    schema = {
+        **RESULT_SCHEMA,
+        "properties": {
+            **{column: {"type": "string"} for column in grain},
+            "cost": {"type": "integer"},
+            "total": {"type": "integer"},
+        },
+        "required": [*grain, "cost", "total"],
+        "x-kdaf-evidence": {
+            "grain": grain,
+            "period": {"column": "period_id", "granularity": "year"},
+            "measures": {metric: {"unit": "USD", "scale": 1000} for metric in ("cost", "total")},
+            "source": {"id": "synthetic", "version": "1"},
+            "scope": {"entity": "entity", "reporting_scope": "cohort"},
+        },
+    }
+    _, binding = _register_quantitative(service, project, question, result_schema=schema)
+    service.activate_binding(binding["id"], expected_database="kdaf")
+    scope = {"period_id": "FY1", "entity": "Demo", "cohort": "New programs"}
+    new = {**scope, "cost": 3, "total": 80}
+    all_programs = {**scope, "cohort": "All programs", "cost": 6, "total": 100}
+
+    def execute(rows):
+        return service.execute_binding(
+            project.id, "renewal-revenue", run.id, expected_database="kdaf",
+            data_service=RecordingDataService(rows), parameters={"account_id": "revenue"},
+        )
+
+    core = KdafCore(metadata_store_path=metadata.store_path)
+    packet = execute([all_programs, new])
+    missing = execute([all_programs])
+    all_id, new_id = [
+        entry["id"] for entry in packet["entries"] if entry["kind"] == "financial_fact"
+    ]
+    missing_id = next(
+        entry["id"] for entry in missing["entries"] if entry["kind"] == "financial_fact"
+    )
+
+    def verify(evidence, citation, value, **overrides):
+        claim = {
+            "formula": "ratio_percent", "value": value, "unit": "%", "scale": 1,
+            "granularity": "year", "grain": scope,
+            "operands": [{"entry_id": citation, "metric": metric} for metric in ("cost", "total")],
+            **overrides,
+        }
+        result = core.generate_grounded_answer(evidence, requested_claim=claim)
+        return result["verification"]
+
+    assert verify(packet, new_id, 3.75)["verdict"] == "supported"
+    assert verify(packet, all_id, 6, grain={**scope, "cohort": "All programs"})[
+        "verdict"
+    ] == "supported"
+    wrong_scope = verify(packet, all_id, 6)
+    assert wrong_scope["verdict"] == "contradicted"
+    assert all(not operand["citation_eligible"] for operand in wrong_scope["operands"])
+    wrong_value = verify(packet, new_id, 6)
+    assert wrong_value["arithmetic"]["status"] == "mismatch"
+    assert all(operand["citation_eligible"] for operand in wrong_value["operands"])
+    withheld = verify(missing, missing_id, 6)
+    assert withheld["verdict"] == "insufficient"
+    assert withheld["arithmetic"]["status"] == "unscored"
+    zero = execute([{**new, "total": 0}])
+    zero_id = next(entry["id"] for entry in zero["entries"] if entry["kind"] == "financial_fact")
+    assert verify(zero, zero_id, 0)["reason"] == "zero_denominator"
+    assert verify(packet, new_id, -77, formula="difference", unit="USD", scale=1000)[
+        "verdict"
+    ] == "supported"
+
+
 def test_semantic_only_binding_executes_custom_question_without_dwh(tmp_path) -> None:
     service, _, project, question, run, scope = _service(tmp_path)
     binding = service.register_binding(

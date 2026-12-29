@@ -8,6 +8,11 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from kdaf.calculation_verification import (
+    CALCULATION_POLICY,
+    valid_calculation_claim,
+    verify_calculation,
+)
 from kdaf.direct_lookup import valid_lookup_claim, verify_lookup
 from kdaf.metadata import MetadataError, MetadataRepository
 
@@ -147,10 +152,14 @@ class GroundedAnswerService:
         if not isinstance(model, str) or not model.strip():
             raise AnswerError("Model is required", "missing_field")
         structured = isinstance(requested_claim, dict)
-        if structured and not valid_lookup_claim(requested_claim):
-            raise AnswerError("Invalid structured direct-lookup claim", "invalid_input")
-        if requested_claim is not None and not structured and (
-            not isinstance(requested_claim, str) or not requested_claim.strip()
+        calculation = structured and "formula" in requested_claim
+        validate_claim = valid_calculation_claim if calculation else valid_lookup_claim
+        if structured and not validate_claim(requested_claim):
+            raise AnswerError("Invalid structured claim", "invalid_input")
+        if (
+            requested_claim is not None
+            and not structured
+            and (not isinstance(requested_claim, str) or not requested_claim.strip())
         ):
             raise AnswerError("Requested claim must be a non-empty string", "invalid_input")
         prompt = "" if structured else _build_prompt(evidence_packet, requested_claim)
@@ -158,20 +167,30 @@ class GroundedAnswerService:
             result = _unverified("untrusted_packet")
             if structured:
                 result["verification"] = {
-                    "policy": "direct-lookup-scope-v1",
+                    "policy": CALCULATION_POLICY if calculation else "direct-lookup-scope-v1",
                     "verdict": "insufficient",
                     "reason": "untrusted_packet",
                 }
         elif structured:
-            verification = verify_lookup(evidence_packet, requested_claim)
+            verify_claim = verify_calculation if calculation else verify_lookup
+            verification = verify_claim(evidence_packet, requested_claim)
             result = _unverified(verification["reason"])
             if verification["verdict"] == "supported":
-                citation = requested_claim["entry_id"]
+                citations = (
+                    list(
+                        dict.fromkeys(
+                            operand["entry_id"] for operand in requested_claim["operands"]
+                        )
+                    )
+                    if calculation
+                    else [requested_claim["entry_id"]]
+                )
                 claim_json = json.dumps(requested_claim, sort_keys=True)
+                references = " ".join(f"[evidence:{citation}]" for citation in citations)
                 result = {
                     "status": "grounded",
-                    "answer": f"{claim_json} [evidence:{citation}]",
-                    "citations": [citation],
+                    "answer": f"{claim_json} {references}",
+                    "citations": citations,
                 }
             result["verification"] = verification
         elif requested_claim:

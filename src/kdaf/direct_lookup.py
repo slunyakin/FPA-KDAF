@@ -55,17 +55,9 @@ def verify_lookup(packet: dict[str, Any], claim: dict[str, Any]) -> dict[str, An
     ):
         return {**result, "reason": "incompatible_claim_scope"}
 
-    eligible = {}
-    for entry in packet["entries"]:
-        if entry["kind"] != "financial_fact" or entry.get("query_id") != operation["query_id"]:
-            continue
-        row = entry["data"]
-        if all(
-            key in row and type(row[key]) is type(value) and row[key] == value
-            for key, value in claim["grain"].items()
-        ) and _number(row.get(claim["metric"])):
-            eligible[entry["id"]] = row[claim["metric"]]
-
+    eligible = eligible_measure_values(
+        packet, operation["query_id"], claim["grain"], claim["metric"]
+    )
     cited = claim["entry_id"] in eligible
     result.update(citation_eligible=cited, eligible_entry_ids=list(eligible))
     if len(eligible) != 1:
@@ -78,3 +70,19 @@ def verify_lookup(packet: dict[str, Any], claim: dict[str, Any]) -> dict[str, An
     if not cited:
         return {**result, "reason": "ineligible_citation"}
     return {**result, "verdict": "supported", "reason": "scope_and_value_match"}
+
+
+def eligible_measure_values(
+    packet: dict[str, Any], query_id: str, grain: dict[str, Any], metric: str
+) -> dict[str, int | float]:
+    eligible = {}
+    for entry in packet["entries"]:
+        if entry["kind"] != "financial_fact" or entry.get("query_id") != query_id:
+            continue
+        row = entry["data"]
+        if all(
+            key in row and type(row[key]) is type(value) and row[key] == value
+            for key, value in grain.items()
+        ) and _number(row.get(metric)):
+            eligible[entry["id"]] = row[metric]
+    return eligible

@@ -166,6 +166,42 @@ ineligible citation yields `insufficient`. The audit retains the claim and
 the eligibility decision. This check accepts equivalent scales in the same
 unit and uses the operation's declared source and scope metadata.
 
+### Verify a calculation
+
+Use the same claim-file and tool entry points for a calculation claim.
+Provide `formula` and two ordered `operands` in place of the direct lookup's
+`metric` and `entry_id`. Each operand identifies a measure and cites a row.
+The claim's grain applies to both operands.
+
+```json
+{
+  "formula": "ratio_percent",
+  "operands": [
+    {"metric": "facility_cost", "entry_id": "DWH_ROW_EVIDENCE_ID"},
+    {"metric": "program_cost", "entry_id": "DWH_ROW_EVIDENCE_ID"}
+  ],
+  "value": 3.75,
+  "unit": "%",
+  "scale": 1,
+  "granularity": "year",
+  "grain": {"issuer": "Demo", "cohort": "New programs", "period_id": "FY1"}
+}
+```
+
+`ratio_percent` divides the first measure by the second, multiplies by 100,
+and rounds to two decimal places using ties-to-even. `difference` subtracts
+the second from the first. Both require compatible operand units and apply
+declared scales before calculation. The caller supplies the formula and the
+requested grain explicitly. Each operand must resolve to a unique eligible
+value within the same recorded packet.
+
+The verdict includes operand citation eligibility and an arithmetic diagnostic.
+The arithmetic comparison uses the eligible values for the requested grain.
+The returned `expected` is an exact fraction string in the displayed unit.
+An unavailable operand, incompatible units, or zero denominator leaves
+arithmetic unscored. A result that matches the recomputation still requires
+eligible citations for both operands before it can be grounded.
+
 ## Generate an answer with a configured provider
 
 The existing answer-provider interface accepts the generated evidence packet.
