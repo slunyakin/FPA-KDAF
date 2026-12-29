@@ -6,6 +6,7 @@ import json
 import sqlite3
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -1285,12 +1286,33 @@ class MetadataRepository:
             )
         return event
 
-    def list_audit_events(self, event_type: str | None = None) -> list[AuditEvent]:
+    def record_evidence_packet(self, packet: dict[str, Any]) -> None:
+        self.record_audit_event(
+            "evidence_packet.digest", "evidence_packet", packet["id"],
+            {"sha256": _evidence_digest(packet)},
+        )
+
+    def evidence_packet_matches(self, packet: dict[str, Any]) -> bool:
+        try:
+            digest = _evidence_digest(packet)
+        except (TypeError, ValueError):
+            return False
+        return any(
+            event.payload.get("sha256") == digest
+            for event in self.list_audit_events("evidence_packet.digest", subject_id=packet["id"])
+        )
+
+    def list_audit_events(
+        self, event_type: str | None = None, *, subject_id: str | None = None
+    ) -> list[AuditEvent]:
         query = "SELECT * FROM kdaf_audit_log"
         params: tuple[str, ...] = ()
         if event_type is not None:
             query += " WHERE event_type = ?"
             params = (_require_text("audit.event_type", event_type),)
+        if subject_id is not None:
+            query += " AND subject_id = ?" if event_type is not None else " WHERE subject_id = ?"
+            params += (_require_text("audit.subject_id", subject_id),)
         with self._connect() as connection:
             rows = connection.execute(query + " ORDER BY created_at, id", params).fetchall()
         return [
@@ -2001,6 +2023,11 @@ class MetadataRepository:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         return connection
+
+
+def _evidence_digest(packet: dict[str, Any]) -> str:
+    encoded = json.dumps(packet, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return sha256(encoded).hexdigest()
 
 
 def _schema_sql() -> str:
