@@ -81,6 +81,7 @@ TOOL_NAMES = (
     "answer.generate",
     "grounded_answer.demo",
     "eval.run",
+    "eval.claim_suite",
     "eval.list",
     "eval.get",
     "eval.catalog",
@@ -475,6 +476,10 @@ def call_tool(tool_name: str, arguments: dict[str, Any] | None, core: KdafCore) 
             _required_arg(args, "run_id"),
             dwh_store_path=_optional_string_arg(args, "dwh_store_path"),
             offline_graph=_optional_bool_arg(args, "offline_graph", default=False),
+        )
+    if tool_name == "eval.claim_suite":
+        return core.run_claim_suite(
+            _required_arg(args, "project_id"), _required_object_arg(args, "suite")
         )
     if tool_name == "eval.run":
         return core.run_evaluation(

@@ -428,6 +428,9 @@ def build_parser() -> argparse.ArgumentParser:
     evaluation_run.add_argument("project_id")
     evaluation_run.add_argument("--question-id", action="append")
     evaluation_run.add_argument("--offline-graph", action="store_true")
+    claim_suite = evaluation_subparsers.add_parser("claim-suite")
+    claim_suite.add_argument("project_id")
+    claim_suite.add_argument("suite_file", type=Path)
     evaluation_list = evaluation_subparsers.add_parser("list", help="List evaluation results")
     evaluation_list.add_argument("--run-id")
     evaluation_get = evaluation_subparsers.add_parser("get", help="Read an evaluation result")
@@ -551,6 +554,10 @@ def _dispatch(args: argparse.Namespace) -> Any:
             offline_graph=args.offline_graph,
         )
     if args.command == "eval":
+        if args.eval_command == "claim-suite":
+            return core.run_claim_suite(
+                args.project_id, _read_json_object(args.suite_file, "claim suite")
+            )
         if args.eval_command == "run":
             return core.run_evaluation(
                 args.project_id,

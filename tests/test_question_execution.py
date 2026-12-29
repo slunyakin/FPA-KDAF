@@ -225,6 +225,26 @@ def test_direct_lookup_checks_cited_reporting_scope(
     assert result["verification"]["verdict"] == verdict
     assert result["verification"]["citation_eligible"] is eligible
     assert (result["status"] == "grounded") is (verdict == "supported")
+    case = {
+        "case_id": "regional-revenue",
+        "packet": packet,
+        "claim": claim,
+        "expected": {"verdict": verdict, "citation_eligible": eligible},
+    }
+    suite = {
+        "schema_version": 1,
+        "suite_id": "regional-revenue-v1",
+        "cases": [
+            {},
+            case,
+            {**case, "case_id": "foreign", "packet": {**packet, "project_id": "other"}},
+        ],
+    }
+    report = call_tool("eval.claim_suite", {"project_id": project.id, "suite": suite}, core)
+    assert [item["status"] for item in report["cases"]] == ["error", "passed", "blocked"]
+    assert report["summary"]["scored"] == 1
+    assert report["summary"]["correct_abstentions"] == int(verdict == "insufficient")
+    assert report["by_kind"]["lookup"]["passed"] == 1
     entry["data"]["actual_revenue"] = 999
     result = core.generate_grounded_answer(packet, requested_claim=claim)
     assert result["verification"]["reason"] == "untrusted_packet"
@@ -275,14 +295,18 @@ def test_calculation_distinguishes_scope_from_arithmetic(tmp_path, bound_scope) 
         entry["id"] for entry in missing["entries"] if entry["kind"] == "financial_fact"
     )
 
-    def verify(evidence, citation, value, **overrides):
-        claim = {
+    def make_claim(citation, value, **overrides):
+        return {
             "formula": "ratio_percent", "value": value, "unit": "%", "scale": 1,
             "granularity": "year", "grain": scope,
             "operands": [{"entry_id": citation, "metric": metric} for metric in ("cost", "total")],
             **overrides,
         }
-        result = core.generate_grounded_answer(evidence, requested_claim=claim)
+
+    def verify(evidence, citation, value, **overrides):
+        result = core.generate_grounded_answer(
+            evidence, requested_claim=make_claim(citation, value, **overrides)
+        )
         return result["verification"]
 
     assert verify(packet, new_id, 3.75)["verdict"] == "supported"
@@ -311,6 +335,46 @@ def test_calculation_distinguishes_scope_from_arithmetic(tmp_path, bound_scope) 
     assert verify(packet, new_id, -77, formula="difference", unit="USD", scale=1000)[
         "verdict"
     ] == "supported"
+
+    suite_cases = [
+        ("correct", packet, make_claim(new_id, 3.75), "supported", "match"),
+        ("wrong-value", packet, make_claim(new_id, 6), "contradicted", "mismatch"),
+        ("missing-input", missing, make_claim(missing_id, 6), "insufficient", "unscored"),
+    ]
+    suite = {
+        "schema_version": 1,
+        "suite_id": "program-costs-v1",
+        "cases": [
+            {
+                "case_id": case_id,
+                "packet": evidence,
+                "claim": claim,
+                "expected": {"verdict": verdict, "arithmetic": arithmetic},
+            }
+            for case_id, evidence, claim, verdict, arithmetic in suite_cases
+        ],
+    }
+    if bound_scope:
+        suite["cases"].append({
+            "case_id": "changed-cohort",
+            "packet": packet,
+            "claim": make_claim(all_id, 6, grain={**scope, "cohort": "All programs"}),
+            "expected": {"verdict": "contradicted", "reason": "binding_scope_mismatch"},
+        })
+    suite_file = tmp_path / "suite.json"
+    suite_file.write_text(json.dumps(suite))
+    output = StringIO()
+    assert cli_main(
+        [
+            "--metadata-store", str(metadata.store_path),
+            "eval", "claim-suite", project.id, str(suite_file),
+        ],
+        stdout=output,
+    ) == 0
+    report = json.loads(output.getvalue())
+    assert report["by_kind"]["calculation"]["passed"] == len(suite["cases"])
+    assert report["summary"]["correct_abstentions"] == 1
+    assert report["summary"]["false_accepts"] == report["summary"]["false_rejects"] == 0
 
 
 def test_semantic_only_binding_executes_custom_question_without_dwh(tmp_path) -> None:
