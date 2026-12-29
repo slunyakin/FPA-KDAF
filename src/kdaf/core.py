@@ -866,7 +866,7 @@ class KdafCore:
         provider_name: str = "deterministic",
         model: str = "kdaf-grounded-demo",
         parameters: dict[str, Any] | None = None,
-        requested_claim: str | None = None,
+        requested_claim: str | dict[str, Any] | None = None,
         base_url: str | None = None,
         api_key: str | None = None,
     ) -> dict[str, Any]:

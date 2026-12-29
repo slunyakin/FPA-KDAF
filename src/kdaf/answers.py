@@ -8,6 +8,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from kdaf.direct_lookup import valid_lookup_claim, verify_lookup
 from kdaf.metadata import MetadataError, MetadataRepository
 
 _ROW_PREFIX = "Grounded DWH result: "
@@ -124,7 +125,7 @@ class GroundedAnswerService:
         *,
         model: str,
         parameters: dict[str, Any] | None = None,
-        requested_claim: str | None = None,
+        requested_claim: str | dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         _validate_evidence_packet(evidence_packet)
         try:
@@ -145,13 +146,34 @@ class GroundedAnswerService:
             raise AnswerError("Provider parameters must be an object", "invalid_input")
         if not isinstance(model, str) or not model.strip():
             raise AnswerError("Model is required", "missing_field")
-        if requested_claim is not None and (
+        structured = isinstance(requested_claim, dict)
+        if structured and not valid_lookup_claim(requested_claim):
+            raise AnswerError("Invalid structured direct-lookup claim", "invalid_input")
+        if requested_claim is not None and not structured and (
             not isinstance(requested_claim, str) or not requested_claim.strip()
         ):
             raise AnswerError("Requested claim must be a non-empty string", "invalid_input")
-        prompt = _build_prompt(evidence_packet, requested_claim)
+        prompt = "" if structured else _build_prompt(evidence_packet, requested_claim)
         if not self.metadata.evidence_packet_matches(evidence_packet):
             result = _unverified("untrusted_packet")
+            if structured:
+                result["verification"] = {
+                    "policy": "direct-lookup-scope-v1",
+                    "verdict": "insufficient",
+                    "reason": "untrusted_packet",
+                }
+        elif structured:
+            verification = verify_lookup(evidence_packet, requested_claim)
+            result = _unverified(verification["reason"])
+            if verification["verdict"] == "supported":
+                citation = requested_claim["entry_id"]
+                claim_json = json.dumps(requested_claim, sort_keys=True)
+                result = {
+                    "status": "grounded",
+                    "answer": f"{claim_json} [evidence:{citation}]",
+                    "citations": [citation],
+                }
+            result["verification"] = verification
         elif requested_claim:
             result = _unverified("free_text_claim")
         else:
@@ -168,6 +190,7 @@ class GroundedAnswerService:
                 "project_id": evidence_packet["project_id"],
                 "run_id": evidence_packet["run_id"],
                 "prompt": prompt,
+                **({"claim": requested_claim} if structured else {}),
                 "provider": provider.name,
                 "model": model.strip(),
                 "parameters": cleaned_parameters,

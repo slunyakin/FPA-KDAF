@@ -459,7 +459,10 @@ def call_tool(tool_name: str, arguments: dict[str, Any] | None, core: KdafCore) 
             provider_name=_optional_string_arg(args, "provider") or "deterministic",
             model=_optional_string_arg(args, "model") or "kdaf-grounded-demo",
             parameters=_optional_object_arg(args, "parameters"),
-            requested_claim=_optional_string_arg(args, "claim"),
+            requested_claim=(
+                args["claim"] if isinstance(args.get("claim"), dict)
+                else _optional_string_arg(args, "claim")
+            ),
             base_url=_optional_string_arg(args, "base_url"),
             api_key=_optional_string_arg(args, "api_key"),
         )

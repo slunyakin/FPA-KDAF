@@ -410,7 +410,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     answer_generate.add_argument("--model", default="kdaf-grounded-demo")
     answer_generate.add_argument("--parameters-json", default="{}")
-    answer_generate.add_argument("--claim")
+    claim_input = answer_generate.add_mutually_exclusive_group()
+    claim_input.add_argument("--claim")
+    claim_input.add_argument("--claim-file", type=Path)
     answer_generate.add_argument("--base-url")
     answer_generate.add_argument("--api-key")
 
@@ -533,7 +535,10 @@ def _dispatch(args: argparse.Namespace) -> Any:
             provider_name=args.provider,
             model=args.model,
             parameters=_parse_json_object(args.parameters_json, "parameters-json"),
-            requested_claim=args.claim,
+            requested_claim=(
+                _read_json_object(args.claim_file, "direct-lookup claim")
+                if args.claim_file else args.claim
+            ),
             base_url=args.base_url,
             api_key=args.api_key,
         )
