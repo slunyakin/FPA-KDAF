@@ -314,6 +314,9 @@ def call_tool(tool_name: str, arguments: dict[str, Any] | None, core: KdafCore) 
             graph_publication_id=_required_arg(args, "graph_publication_id"),
             data_operation_id=_optional_string_arg(args, "data_operation_id"),
             data_operation_version=_optional_int_arg(args, "data_operation_version", default=None),
+            expected_grain=(
+                _required_object_arg(args, "expected_grain") if "expected_grain" in args else None
+            ),
         )
     if tool_name == "question_binding.activate":
         return core.activate_question_binding(

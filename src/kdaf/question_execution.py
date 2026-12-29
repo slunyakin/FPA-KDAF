@@ -139,6 +139,7 @@ class QuestionBindingService:
         graph_publication_id: str,
         data_operation_id: str | None = None,
         data_operation_version: int | None = None,
+        expected_grain: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         try:
             operation = None
@@ -148,6 +149,23 @@ class QuestionBindingService:
                     data_operation_id,
                     version=data_operation_version,
                 )
+            if expected_grain is not None:
+                schema = operation.result_schema if operation is not None else {}
+                contract = schema.get("x-kdaf-evidence", {})
+                if (
+                    not contract.get("scope")
+                    or not isinstance(expected_grain, dict)
+                    or set(expected_grain) != set(contract["grain"])
+                ):
+                    raise QuestionExecutionError(
+                        "Expected grain must match the operation's scoped grain", "invalid_input"
+                    )
+                for name, value in expected_grain.items():
+                    _validate_scalar(name, value, schema["properties"][name], "invalid_input")
+                    if isinstance(value, str) and not value.strip():
+                        raise QuestionExecutionError(
+                            "Expected grain value is blank", "invalid_input"
+                        )
             binding = self.metadata.create_question_binding(
                 project_id,
                 binding_id,
@@ -156,6 +174,7 @@ class QuestionBindingService:
                 required_concept_ids=required_concept_ids,
                 graph_publication_id=graph_publication_id,
                 data_operation=operation,
+                expected_grain=expected_grain,
             )
             return binding.to_dict()
         except MetadataError as exc:
@@ -719,6 +738,7 @@ def _build_execution_packet(
             "binding_id": binding.binding_id,
             "version": binding.version,
             "evidence_mode": binding.evidence_mode,
+            **({"expected_grain": binding.expected_grain} if binding.expected_grain else {}),
         },
         "dwh_queries": dwh_queries,
         "graph_nodes": concepts,

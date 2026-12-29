@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from kdaf._version import __version__
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 VALIDATION_STATUSES = frozenset({"pending", "approved", "rejected", "needs_changes"})
 TERMINAL_VALIDATION_STATUSES = frozenset({"approved", "rejected"})
 
@@ -298,6 +298,7 @@ class QuestionBindingRecord:
     created_at: str
     activated_at: str | None
     superseded_at: str | None
+    expected_grain: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -325,6 +326,10 @@ class MetadataRepository:
             )
             _add_missing_columns(connection, "kdaf_audit_log", _audit_migration_columns())
             _add_missing_columns(connection, "kdaf_eval_results", _eval_migration_columns())
+            _add_missing_columns(
+                connection, "kdaf_question_bindings",
+                {"expected_grain_json": "TEXT NOT NULL DEFAULT '{}'"},
+            )
             connection.execute(
                 "INSERT OR IGNORE INTO kdaf_schema_migrations (version, applied_at) VALUES (?, ?)",
                 (SCHEMA_VERSION, _timestamp()),
@@ -1042,6 +1047,7 @@ class MetadataRepository:
         required_concept_ids: list[str],
         graph_publication_id: str,
         data_operation: DataOperationRecord | None,
+        expected_grain: dict[str, Any] | None = None,
     ) -> QuestionBindingRecord:
         project = self.get_project(project_id)
         question = self.get_competency_question(question_id)
@@ -1107,8 +1113,9 @@ class MetadataRepository:
                     id, project_id, binding_id, version, question_id, status,
                     evidence_mode, required_concept_ids_json, graph_publication_id,
                     data_operation_id, data_operation_version, parameter_schema_json,
-                    result_schema_json, created_at, activated_at, superseded_at
-                ) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
+                    result_schema_json, created_at, activated_at, superseded_at,
+                    expected_grain_json
+                ) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)
                 """,
                 (
                     record_id,
@@ -1124,6 +1131,7 @@ class MetadataRepository:
                     _json({} if data_operation is None else data_operation.parameter_schema),
                     _json({} if data_operation is None else data_operation.result_schema),
                     created_at,
+                    _json(expected_grain or {}),
                 ),
             )
             self._audit(
@@ -2330,6 +2338,7 @@ def _question_binding_from_row(row: sqlite3.Row) -> QuestionBindingRecord:
         created_at=row["created_at"],
         activated_at=row["activated_at"],
         superseded_at=row["superseded_at"],
+        expected_grain=json.loads(row["expected_grain_json"]),
     )
 
 

@@ -490,6 +490,7 @@ class KdafCore:
         graph_publication_id: str,
         data_operation_id: str | None = None,
         data_operation_version: int | None = None,
+        expected_grain: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         try:
             return self._question_binding_service().register_binding(
@@ -501,6 +502,7 @@ class KdafCore:
                 graph_publication_id=graph_publication_id,
                 data_operation_id=data_operation_id,
                 data_operation_version=data_operation_version,
+                expected_grain=expected_grain,
             )
         except QuestionExecutionError as exc:
             raise KdafError(str(exc), code=exc.code) from exc

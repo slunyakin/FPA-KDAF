@@ -171,6 +171,21 @@ class GroundedAnswerService:
                     "verdict": "insufficient",
                     "reason": "untrusted_packet",
                 }
+        elif (expected_grain := evidence_packet.get("binding", {}).get("expected_grain")) and (
+            not structured or any(
+                type(requested_claim["grain"].get(key)) is not type(value)
+                or requested_claim["grain"][key] != value
+                for key, value in expected_grain.items()
+            )
+        ):
+            reason = "binding_scope_mismatch" if structured else "structured_claim_required"
+            result = _unverified(reason)
+            result["verification"] = {
+                "policy": "binding-scope-v1",
+                "verdict": "contradicted" if structured else "insufficient",
+                "reason": reason,
+                "expected_grain": expected_grain,
+            }
         elif structured:
             verify_claim = verify_calculation if calculation else verify_lookup
             verification = verify_claim(evidence_packet, requested_claim)
