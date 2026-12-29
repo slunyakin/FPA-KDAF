@@ -510,7 +510,12 @@ def _normalize_evidence_contract(
             isinstance(item, str) and item.strip() for item in value.values()
         )
 
-    if not isinstance(contract, dict) or set(contract) != {"grain", "period", "measures", "source"}:
+    required_keys = {"grain", "period", "measures", "source"}
+    if (
+        not isinstance(contract, dict)
+        or set(contract) - (required_keys | {"scope"})
+        or required_keys - set(contract)
+    ):
         fail("contract")
     grain = contract["grain"]
     if (
@@ -528,6 +533,20 @@ def _normalize_evidence_contract(
     source = contract["source"]
     if not text_fields(source, {"id", "version"}):
         fail("source")
+    scope = contract.get("scope")
+    if "scope" in contract and (
+        not isinstance(scope, dict)
+        or not {"entity", "reporting_scope"} <= set(scope)
+        or any(
+            not isinstance(column, str)
+            or column not in grain
+            or column == period["column"]
+            or properties[column]["type"] != "string"
+            for column in scope.values()
+        )
+        or len(set(scope.values())) != len(scope)
+    ):
+        fail("scope")
     measures = contract["measures"]
     if not isinstance(measures, dict) or not measures:
         fail("measures")
@@ -549,6 +568,7 @@ def _normalize_evidence_contract(
         "period": dict(period),
         "measures": {name: dict(measure) for name, measure in measures.items()},
         "source": dict(source),
+        **({"scope": dict(scope)} if scope is not None else {}),
     }
 
 
@@ -686,6 +706,7 @@ def _build_execution_packet(
         contract = operation.result_schema.get("x-kdaf-evidence")
         if contract is not None:
             operation_provenance["evidence_contract"] = contract
+            operation_provenance["query_id"] = dwh_result.id
     return {
         "schema_version": EXECUTION_EVIDENCE_SCHEMA_VERSION,
         "id": f"evidence-packet:{uuid4()}",

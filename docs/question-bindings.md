@@ -135,6 +135,37 @@ query and its registered operation version. The operator is responsible for
 pinning the SQL to the declared source revision and enforcing the declared
 period convention. Existing operations without this annotation remain executable.
 
+### Verify a direct lookup
+
+For operations that support scoped claims, add a `scope` mapping inside
+`x-kdaf-evidence`, for example `{"entity":"issuer","reporting_scope":"region"}`.
+Its values must be distinct required string grain columns. Add any applicable
+cohort or reporting basis to the grain and scope mapping.
+
+Use `kdaf answer generate evidence.json --claim-file claim.json` or pass the
+same object as `claim` to `answer.generate`. The lookup uses the packet recorded
+in the same metadata store and runs locally without invoking a model.
+
+```json
+{
+  "entry_id": "DWH_ROW_EVIDENCE_ID",
+  "metric": "actual_revenue",
+  "value": 125,
+  "unit": "USD",
+  "scale": 1,
+  "granularity": "month",
+  "grain": {"issuer": "Demo", "region": "North", "period_id": "2026-10"}
+}
+```
+
+Supply every declared grain field, including the exact period. A matching value
+with an eligible citation is `supported`. A unique eligible row with a different
+value yields `contradicted`, even when the cited row is out of scope. Missing or
+ambiguous evidence, an incompatible unit, or a matching value with an
+ineligible citation yields `insufficient`. The audit retains the claim and
+the eligibility decision. This check accepts equivalent scales in the same
+unit and uses the operation's declared source and scope metadata.
+
 ## Generate an answer with a configured provider
 
 The existing answer-provider interface accepts the generated evidence packet.

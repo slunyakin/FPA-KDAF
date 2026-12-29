@@ -176,6 +176,60 @@ def test_quantitative_evidence_carries_versioned_contract_and_checks_grain(tmp_p
     assert invalid.value.code == "invalid_operation_schema"
 
 
+@pytest.mark.parametrize(
+    ("show_total", "scope", "verdict", "eligible"),
+    [
+        (True, "North", "supported", True),
+        (True, "All regions", "contradicted", False),
+        (False, "All regions", "insufficient", False),
+    ],
+)
+def test_direct_lookup_checks_cited_reporting_scope(
+    tmp_path, show_total, scope, verdict, eligible
+) -> None:
+    service, metadata, project, question, run, _ = _service(tmp_path)
+    dimensions = ["entity", "region"]
+    schema = {
+        **RESULT_SCHEMA,
+        "properties": {
+            **RESULT_SCHEMA["properties"],
+            **{key: {"type": "string"} for key in dimensions},
+        },
+        "required": [*RESULT_SCHEMA["required"], *dimensions],
+        "x-kdaf-evidence": {
+            "grain": ["period_id", *dimensions],
+            "period": {"column": "period_id", "granularity": "month"},
+            "measures": {"actual_revenue": {"unit": "USD", "scale": 1}},
+            "source": {"id": "synthetic", "version": "1"},
+            "scope": {"entity": "entity", "reporting_scope": "region"},
+        },
+    }
+    _, binding = _register_quantitative(service, project, question, result_schema=schema)
+    service.activate_binding(binding["id"], expected_database="kdaf")
+    north = {"period_id": "2026-10", "entity": "Demo", "region": "North", "actual_revenue": 125}
+    rows = [north]
+    if show_total:
+        rows.append({**north, "region": "All regions", "actual_revenue": 400})
+    packet = service.execute_binding(
+        project.id, "renewal-revenue", run.id, expected_database="kdaf",
+        data_service=RecordingDataService(rows), parameters={"account_id": "revenue"},
+    )
+    entry = next(entry for entry in packet["entries"] if entry["kind"] == "financial_fact")
+    claim = {
+        "entry_id": entry["id"], "metric": "actual_revenue", "value": 125,
+        "unit": "USD", "scale": 1, "granularity": "month",
+        "grain": {"period_id": "2026-10", "entity": "Demo", "region": scope},
+    }
+    core = KdafCore(metadata_store_path=metadata.store_path)
+    result = core.generate_grounded_answer(packet, requested_claim=claim)
+    assert result["verification"]["verdict"] == verdict
+    assert result["verification"]["citation_eligible"] is eligible
+    assert (result["status"] == "grounded") is (verdict == "supported")
+    entry["data"]["actual_revenue"] = 999
+    result = core.generate_grounded_answer(packet, requested_claim=claim)
+    assert result["verification"]["reason"] == "untrusted_packet"
+
+
 def test_semantic_only_binding_executes_custom_question_without_dwh(tmp_path) -> None:
     service, _, project, question, run, scope = _service(tmp_path)
     binding = service.register_binding(
