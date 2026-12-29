@@ -19,7 +19,13 @@ from kdaf.benchmark import (
     grade_benchmark_case,
 )
 from kdaf.config import KdafConfig, load_config
-from kdaf.evaluation import grade_evaluation_case
+from kdaf.evaluation import (
+    CLAIM_SUITE_VERSION,
+    CLAIM_VERDICTS,
+    grade_claim_case,
+    grade_evaluation_case,
+    summarize_claim_cases,
+)
 from kdaf.extraction import CsvExtractor, ExtractionDwhRepository, ExtractionError
 from kdaf.graph import GraphError, GraphProvenanceRepository
 from kdaf.metadata import MetadataError, MetadataRepository, package_metadata
@@ -932,6 +938,82 @@ class KdafCore:
                     "validation_state",
                 ],
             },
+        }
+
+    def run_claim_suite(self, project_id: str, suite: dict[str, Any]) -> dict[str, Any]:
+        """Replay a versioned structured-claim suite against recorded packets."""
+        project = self.get_project(project_id)
+        if (
+            not isinstance(suite, dict)
+            or type(suite.get("schema_version")) is not int
+            or suite["schema_version"] != CLAIM_SUITE_VERSION
+            or not isinstance(suite.get("suite_id"), str)
+            or not suite["suite_id"].strip()
+            or not isinstance(suite.get("cases"), list)
+            or not suite["cases"]
+        ):
+            raise KdafError("Invalid claim evaluation suite", code="invalid_suite")
+
+        results = []
+        seen = set()
+        for index, case in enumerate(suite["cases"]):
+            if not isinstance(case, dict):
+                case = {}
+            case_id = case.get("case_id")
+            packet, claim, expected = (case.get(key) for key in ("packet", "claim", "expected"))
+            result = {"index": index, "case_id": case_id if isinstance(case_id, str) else None}
+            if (
+                not isinstance(case_id, str) or not case_id.strip() or case_id in seen
+                or not isinstance(packet, dict)
+                or not isinstance(claim, dict)
+                or not isinstance(expected, dict)
+                or set(expected) - {"verdict", "reason", "arithmetic", "citation_eligible"}
+                or expected.get("verdict") not in CLAIM_VERDICTS
+                or ("reason" in expected and not isinstance(expected["reason"], str))
+                or ("arithmetic" in expected and expected["arithmetic"] not in (
+                    "match", "mismatch", "unscored"
+                ))
+                or (
+                    "citation_eligible" in expected
+                    and type(expected["citation_eligible"]) is not bool
+                )
+            ):
+                results.append({**result, "status": "error", "code": "invalid_case"})
+                continue
+            seen.add(case_id)
+            result["kind"] = "calculation" if "formula" in claim else "lookup"
+            result["expected"] = expected
+            if packet.get("project_id") != project["id"]:
+                results.append({**result, "status": "blocked", "code": "invalid_scope"})
+                continue
+            try:
+                answer = self.generate_grounded_answer(packet, requested_claim=claim)
+            except KdafError as exc:
+                results.append({**result, "status": "error", "code": exc.code})
+                continue
+            verification = answer["verification"]
+            result.update(verification=verification, audit_event_id=answer["audit_event_id"])
+            if verification.get("reason") in ("untrusted_packet", "missing_scope_contract"):
+                results.append({**result, "status": "blocked", "code": verification["reason"]})
+                continue
+            checks = grade_claim_case(expected, answer)
+            results.append({
+                **result,
+                "status": "passed" if all(checks.values()) else "failed",
+                "checks": checks,
+                "accepted": answer["status"] == "grounded",
+            })
+
+        return {
+            "schema_version": CLAIM_SUITE_VERSION,
+            "suite_id": suite["suite_id"],
+            "project_id": project["id"],
+            "summary": summarize_claim_cases(results),
+            "by_kind": {
+                kind: summarize_claim_cases([case for case in results if case.get("kind") == kind])
+                for kind in ("lookup", "calculation")
+            },
+            "cases": results,
         }
 
     def run_evaluation(
