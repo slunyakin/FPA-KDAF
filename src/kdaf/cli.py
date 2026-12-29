@@ -225,6 +225,7 @@ def build_parser() -> argparse.ArgumentParser:
     question_binding_register.add_argument("--publication-id", required=True)
     question_binding_register.add_argument("--operation-id")
     question_binding_register.add_argument("--operation-version", type=int)
+    question_binding_register.add_argument("--expected-grain-file", type=Path)
     question_binding_activate = question_binding_subparsers.add_parser("activate")
     question_binding_activate.add_argument("id")
     question_binding_activate.add_argument("--database", required=True)
@@ -758,6 +759,10 @@ def _dispatch_question_binding(core: KdafCore, args: argparse.Namespace) -> Any:
             graph_publication_id=args.publication_id,
             data_operation_id=args.operation_id,
             data_operation_version=args.operation_version,
+            expected_grain=(
+                _read_json_object(args.expected_grain_file, "expected grain")
+                if args.expected_grain_file else None
+            ),
         )
     if args.question_binding_command == "activate":
         return core.activate_question_binding(args.id, args.database)

@@ -230,7 +230,8 @@ def test_direct_lookup_checks_cited_reporting_scope(
     assert result["verification"]["reason"] == "untrusted_packet"
 
 
-def test_calculation_distinguishes_scope_from_arithmetic(tmp_path) -> None:
+@pytest.mark.parametrize("bound_scope", [False, True])
+def test_calculation_distinguishes_scope_from_arithmetic(tmp_path, bound_scope) -> None:
     service, metadata, project, question, run, _ = _service(tmp_path)
     grain = ["period_id", "entity", "cohort"]
     schema = {
@@ -249,9 +250,12 @@ def test_calculation_distinguishes_scope_from_arithmetic(tmp_path) -> None:
             "scope": {"entity": "entity", "reporting_scope": "cohort"},
         },
     }
-    _, binding = _register_quantitative(service, project, question, result_schema=schema)
-    service.activate_binding(binding["id"], expected_database="kdaf")
     scope = {"period_id": "FY1", "entity": "Demo", "cohort": "New programs"}
+    _, binding = _register_quantitative(
+        service, project, question, result_schema=schema,
+        expected_grain=scope if bound_scope else None,
+    )
+    service.activate_binding(binding["id"], expected_database="kdaf")
     new = {**scope, "cost": 3, "total": 80}
     all_programs = {**scope, "cohort": "All programs", "cost": 6, "total": 100}
 
@@ -282,9 +286,16 @@ def test_calculation_distinguishes_scope_from_arithmetic(tmp_path) -> None:
         return result["verification"]
 
     assert verify(packet, new_id, 3.75)["verdict"] == "supported"
-    assert verify(packet, all_id, 6, grain={**scope, "cohort": "All programs"})[
-        "verdict"
-    ] == "supported"
+    switched = verify(packet, all_id, 6, grain={**scope, "cohort": "All programs"})
+    assert switched["verdict"] == ("contradicted" if bound_scope else "supported")
+    if bound_scope:
+        assert packet["binding"]["expected_grain"] == scope
+        assert switched["reason"] == "binding_scope_mismatch"
+        assert core.generate_grounded_answer(packet)["verification"]["reason"] == (
+            "structured_claim_required"
+        )
+        changed = {**packet, "binding": {**packet["binding"], "expected_grain": {}}}
+        assert verify(changed, new_id, 3.75)["reason"] == "untrusted_packet"
     wrong_scope = verify(packet, all_id, 6)
     assert wrong_scope["verdict"] == "contradicted"
     assert all(not operand["citation_eligible"] for operand in wrong_scope["operands"])

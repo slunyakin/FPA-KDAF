@@ -168,6 +168,15 @@ unit and uses the operation's declared source and scope metadata.
 
 ### Verify a calculation
 
+To fix the expected scope independently of the answer, register the quantitative
+binding with `--expected-grain-file scope.json` or pass `expected_grain` to
+`question_binding.register`. Supply the complete typed grain object, including
+the period and any cohort. KDAF records it in the versioned binding and the
+integrity-checked packet. A structured claim that changes a bound grain value
+returns `binding_scope_mismatch`, even if the new scope has valid cited evidence
+and correct arithmetic. Bindings with an expected grain require structured
+claims for grounded output.
+
 Use the same claim-file and tool entry points for a calculation claim.
 Provide `formula` and two ordered `operands` in place of the direct lookup's
 `metric` and `entry_id`. Each operand identifies a measure and cites a row.
